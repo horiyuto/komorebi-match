@@ -1,0 +1,99 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover, user-scalable=no">
+<meta name="theme-color" content="#2f6f4f">
+<meta name="description" content="こもれびの森を舞台にしたオリジナル3マッチパズル。スワイプで入れかえて、同じ種類を3つそろえよう。">
+<title>こもれびマッチ</title>
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Cpath d='M50 6 C80 20 92 50 76 76 C66 92 34 92 24 76 C8 50 20 20 50 6Z' fill='%236cc04a' stroke='%232f7a2a' stroke-width='5'/%3E%3Ccircle cx='40' cy='55' r='5' fill='%233b2414'/%3E%3Ccircle cx='60' cy='55' r='5' fill='%233b2414'/%3E%3C/svg%3E">
+<link rel="stylesheet" href="css/style.css">
+</head>
+<body>
+<div id="sprite-host"></div>
+<div id="app">
+  <div class="sky" aria-hidden="true">
+    <div class="rays"></div>
+    <div class="motes"></div>
+    <div class="canopy"></div>
+  </div>
+
+  <!-- タイトル -->
+  <section id="screen-title" class="screen active">
+    <div class="title-wrap">
+      <div class="logo">
+        <div class="logo-pieces" id="logo-pieces"></div>
+        <h1><span>こもれび</span><span class="big">マッチ</span></h1>
+        <p class="tagline">森のなかまをそろえて、こもれびをとりもどそう</p>
+      </div>
+      <div class="title-buttons">
+        <button class="btn primary big" id="btn-play">あそぶ</button>
+        <button class="btn" id="btn-howto">あそびかた</button>
+        <button class="btn" id="btn-settings">せってい</button>
+      </div>
+      <p class="credit">オリジナル作品 · 画像も音もすべて自作です</p>
+    </div>
+  </section>
+
+  <!-- マップ -->
+  <section id="screen-map" class="screen">
+    <header class="topbar">
+      <button class="icon-btn" id="map-back" aria-label="タイトルへ">‹</button>
+      <div class="topbar-title">森の地図</div>
+      <div class="star-total"><svg viewBox="0 0 100 100"><use href="#ic-star"/></svg><span id="star-total">0</span></div>
+      <button class="icon-btn" id="map-settings" aria-label="せってい">⚙</button>
+    </header>
+    <div id="map-scroll"><div id="map-inner"></div></div>
+  </section>
+
+  <!-- ゲーム -->
+  <section id="screen-game" class="screen">
+    <header class="hud">
+      <div class="hud-top">
+        <button class="icon-btn" id="btn-pause" aria-label="ポーズ">Ⅱ</button>
+        <div class="stage-label" id="stage-label">ステージ 1</div>
+        <div class="hud-spacer"></div>
+      </div>
+      <div class="hud-card">
+        <div class="moves" id="moves-box">
+          <div class="moves-label">のこり</div>
+          <div class="moves-num" id="moves">0</div>
+        </div>
+        <div class="hud-main">
+          <div class="goals" id="goals"></div>
+          <div class="scorebar">
+            <div class="score-num"><span id="score">0</span></div>
+            <div class="bar"><div class="fill" id="score-fill"></div><div class="marks" id="score-marks"></div></div>
+          </div>
+        </div>
+      </div>
+    </header>
+    <div id="board-wrap">
+      <div id="board-frame">
+        <div id="board">
+          <div class="layer" id="tiles"></div>
+          <div class="layer clip" id="pieces"></div>
+          <div class="layer" id="overlays"></div>
+          <div class="layer" id="fx"></div>
+        </div>
+      </div>
+    </div>
+    <div id="banner" class="banner"></div>
+  </section>
+
+  <div id="modal" class="modal" aria-hidden="true">
+    <div class="modal-card" role="dialog" aria-modal="true">
+      <div id="modal-body"></div>
+    </div>
+  </div>
+  <div id="toast" class="toast"></div>
+</div>
+
+<script src="js/engine.js"></script>
+<script src="js/levels.js"></script>
+<script src="js/save.js"></script>
+<script src="js/art.js"></script>
+<script src="js/audio.js"></script>
+<script src="js/game.js"></script>
+</body>
+</html>

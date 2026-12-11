@@ -97,15 +97,24 @@
     { area: 3, name: '夜つゆの枝', moves: 30, colors: 6,
       layout: ['.........', '.........', '..v...v..', '...v.v...', '....v....', '...v.v...', '..v...v..', '.........', '.........'],
       goals: [{ type: 'vine' }, { type: 'collect', color: 4, target: 25 }, { type: 'collect', color: 5, target: 25 }] },
-    { area: 3, name: 'まもりの苔庭', moves: 40,
-      layout: ['MMMMMMMM', 'MWWMMWWM', 'MW.RR.WM', 'MM.RR.MM', 'MM....MM', 'MW....WM', 'MWWMMWWM', 'MMMMMMMM'],
+    { area: 3, name: 'まもりの苔庭', moves: 36,
+      layout: ['mmmmmmmm', 'mWWmmWWm', 'mW.RR.Wm', 'mm.RR.mm', 'mm....mm', 'mW....Wm', 'mWWmmWWm', 'mmmmmmmm'],
       goals: [{ type: 'moss' }, { type: 'rock' }] },
-    { area: 3, name: 'ほしぞらの大樹', moves: 42,
-      layout: ['##mMMm##', '#mMMMMm#', 'mMMMMMMm', 'mMMRRMMm', '#mMRRMm#', '###vv###', '###vv###', '##vvvv##', '#vvvvvv#'],
+    { area: 3, name: 'ほしぞらの大樹', moves: 40,
+      layout: ['##mMMm##', '#mMMMMm#', 'mMMMMMMm', 'mMMRRMMm', '#mMRRMm#', '###..###', '###vv###', '##v..v##', '#v.vv.v#'],
       goals: [{ type: 'moss' }, { type: 'rock' }, { type: 'vine' }] }
   ];
 
+  // 星のしきい値 (シミュレーション結果をもとに調整)
+  const STARS = [
+    [3000, 4200, 5600], [0, 4600, 7800], [0, 4300, 7300], [0, 5300, 9100], [0, 7200, 12200], [0, 3300, 5600],
+    [0, 4800, 8300], [0, 3300, 5600], [0, 7200, 12200], [4000, 7900, 13500], [0, 9500, 16300], [0, 5200, 9000],
+    [0, 6000, 10300], [0, 4200, 7200], [9000, 10500, 13000], [0, 6500, 11100], [0, 2300, 3800], [0, 5900, 10100],
+    [0, 11100, 18900], [0, 6100, 10500], [0, 2300, 4000], [0, 4400, 7600], [0, 9000, 15000], [0, 8000, 14000]
+  ];
+
   LEVELS.forEach(function (lv, i) {
+    if (!lv.stars && STARS[i]) lv.stars = STARS[i];
     lv.id = i;
     if (!lv.colors) lv.colors = 5;
     if (!lv.stars) {
