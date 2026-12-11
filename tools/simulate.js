@@ -59,6 +59,7 @@ function play(level, seed) {
 
 const pct = (arr, p) => { if (!arr.length) return 0; const s = arr.slice().sort((a, b) => a - b); return s[Math.min(s.length - 1, Math.floor(p * s.length))]; };
 
+const suggestions = [];
 console.log('stage | win% | avgLeft | p50score | p80score | stars(thr) | starDist');
 LEVELS.forEach((lv, i) => {
   const res = [];
@@ -69,4 +70,7 @@ LEVELS.forEach((lv, i) => {
   res.forEach((r) => dist[r.stars]++);
   const avgLeft = wins.length ? (wins.reduce((a, r) => a + r.movesLeft, 0) / wins.length).toFixed(1) : '-';
   console.log(`${String(i + 1).padStart(2)} ${lv.name} | ${Math.round(100 * wins.length / res.length)}% | ${avgLeft} | ${pct(scores, 0.5)} | ${pct(scores, 0.8)} | ${lv.stars.join('/')} | ${dist.join(',')}`);
+  const p50 = pct(scores, 0.5) || lv.stars[2];
+  suggestions.push([lv.stars[0], Math.round(p50 * 0.45 / 100) * 100, Math.round(p50 * 0.75 / 100) * 100]);
 });
+console.log('suggested stars: ' + JSON.stringify(suggestions));
