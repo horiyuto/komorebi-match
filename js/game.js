@@ -883,6 +883,7 @@
     get cellSize() { return cellSize; },
     startLevel: startLevel,
     showScreen: showScreen,
+    refresh: function () { sync(null); updateObstacles(true); updateHud(); },
     save: save
   };
 })();

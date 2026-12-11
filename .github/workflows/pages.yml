@@ -29,7 +29,9 @@ jobs:
       - name: Difficulty simulation
         run: node tools/simulate.js
       - name: Install browser test tools
-        run: npm install --no-save --no-package-lock puppeteer@23
+        run: |
+          sudo apt-get update -qq && sudo apt-get install -y -qq fonts-noto-cjk > /dev/null
+          npm install --no-save --no-package-lock puppeteer@23
       - name: Browser test (Pages-like subpath)
         run: node tests/e2e.mjs
       - uses: actions/upload-artifact@v4

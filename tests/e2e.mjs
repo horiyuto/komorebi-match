@@ -226,6 +226,31 @@ const boardConsistent = (page) => page.evaluate(() => {
   await page.click('#btn-pause');
   await sleep(300);
   await page.screenshot({ path: `${OUT}/23-pause-desktop.png` });
+
+  // とくべつなピースの見た目と合体技
+  await page.evaluate(() => {
+    document.getElementById('modal').classList.remove('show');
+    window.__komorebi.startLevel(1);
+  });
+  await sleep(1300);
+  await page.evaluate(() => {
+    const st = window.__komorebi.state;
+    st.cells[3][2].piece.special = 'row';
+    st.cells[3][3].piece.special = 'col';
+    st.cells[5][5].piece.special = 'bomb';
+    st.cells[5][4].piece.special = 'rainbow';
+    st.cells[5][4].piece.color = -1;
+    window.__komorebi.refresh();
+  });
+  await sleep(500);
+  await page.screenshot({ path: `${OUT}/24-specials-desktop.png` });
+  const m1 = await moves(page);
+  await swipe(page, { r: 5, c: 4 }, { r: 5, c: 5 }, false);
+  await sleep(380);
+  await page.screenshot({ path: `${OUT}/25-combo-desktop.png` });
+  await idle(page);
+  check((await moves(page)) === m1 - 1, 'rainbow + bomb combo resolves');
+  check(await boardConsistent(page), 'board consistent after combo');
   await page.close();
 }
 
