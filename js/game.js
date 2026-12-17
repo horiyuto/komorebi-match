@@ -39,6 +39,7 @@
 
   /* ---------- 画面切り替え ---------- */
   function showScreen(name) {
+    $('app').dataset.theme = name === 'game' ? AREAS[LEVELS[levelIndex].area].theme : '';
     document.querySelectorAll('.screen').forEach(function (s) { s.classList.toggle('active', s.id === 'screen-' + name); });
     if (name === 'map') renderMap();
     if (name === 'game') requestAnimationFrame(layoutBoard);
@@ -98,7 +99,7 @@
   }
   function goalChip(g, remaining) {
     return '<div class="goal' + (remaining === 0 ? ' done' : '') + '" title="' + goalLabel(g) + '">' + goalIcon(g) +
-      '<span>' + (remaining === 0 ? '✓' : remaining) + '</span></div>';
+      '<span class="remaining">' + (remaining === 0 ? '✓' : remaining) + '</span></div>';
   }
 
   /* ---------- タイトル ---------- */
@@ -284,7 +285,10 @@
     runToken++;
     state = E.createGame(LEVELS[i]);
     busy = false; selected = null; ended = false; skipRequested = false; speed = 1;
-    $('stage-label').textContent = 'ステージ ' + (i + 1) + '　' + LEVELS[i].name;
+    drag = null;
+    $('area-label').textContent = AREAS[LEVELS[i].area].name + '  /  ステージ ' + (i + 1);
+    $('stage-label').textContent = LEVELS[i].name;
+    $('guide').textContent = i === 0 ? 'となりと入れかえて、3つそろえよう' : LEVELS[i].goals.map(goalLabel).join('・');
     showScreen('game');
     buildBoard();
     updateHud(true);
@@ -339,6 +343,7 @@
     boardEl.style.setProperty('--cell', cellSize + 'px');
   }
   window.addEventListener('resize', layoutBoard);
+  new ResizeObserver(layoutBoard).observe($('board-wrap'));
   window.addEventListener('orientationchange', function () { setTimeout(layoutBoard, 200); });
 
   function updateObstacles(initial) {
@@ -487,7 +492,8 @@
       rem.forEach(function (n, i) {
         if (lastHud.rem[i] === n) return;
         const chip = chips[i];
-        chip.querySelector('span').textContent = n === 0 ? '✓' : n;
+        chip.querySelector('.remaining').textContent = n === 0 ? '✓' : n;
+        if (n === 0 && !ended) Sound.play('goal');
         chip.classList.toggle('done', n === 0);
         chip.classList.remove('bump'); void chip.offsetWidth; chip.classList.add('bump');
       });
@@ -525,7 +531,7 @@
   }
 
   boardEl.addEventListener('pointerdown', function (e) {
-    if (!state || busy || ended) return;
+    if (!state || busy || ended || drag || e.button !== 0) return;
     const cell = cellAt(e);
     if (!cell) return;
     e.preventDefault();
@@ -695,7 +701,9 @@
       setTimeout(function () { el.remove(); }, 850);
     }
     if (step.chain >= 2 && !bonusRunning) {
-      const el = addFx('combo-text', null, COMBO_WORDS[Math.min(step.chain, COMBO_WORDS.length - 1)]);
+      const previous = fxEl.querySelector('.combo-text');
+      if (previous) previous.remove();
+      const el = addFx('combo-text', null, step.chain + '連鎖！<small>' + COMBO_WORDS[Math.min(step.chain, COMBO_WORDS.length - 1)] + '</small>');
       setTimeout(function () { el.remove(); }, 950);
     }
     updateHud();
@@ -802,7 +810,7 @@
       '<h2>ステージ ' + (levelIndex + 1) + ' クリア！</h2><p class="sub">' + lv.name + '</p>' +
       '<div class="result-stars" id="result-stars">' + starHtml + '</div>' +
       '<div class="result-score">' + state.score.toLocaleString() + (res.newBest ? '<span class="badge">ハイスコア！</span>' : '') + '</div>' +
-      (allClear ? '<div class="tip">🌳 ほしぞらの大樹にこもれびがもどりました！ 全ステージクリアおめでとう！ 星3つをめざしてみよう。</div>' : '') +
+      (allClear ? '<div class="tip">🌳 森に朝がやってきたよ！ 全ステージクリアおめでとう！ 星3つをめざしてみよう。</div>' : '') +
       '<div class="modal-actions">' + (next ? '<button class="btn primary big" id="m-next">つぎへ</button>' : '') +
       '<div class="modal-actions row"><button class="btn small" id="m-retry">もう一度</button><button class="btn small" id="m-map">地図へ</button></div></div>'
     );
@@ -831,6 +839,8 @@
   }
 
   function openPause() {
+    if (ended) return;
+    drag = null;
     clearHint();
     openModal(
       '<h2>ひとやすみ</h2><p class="sub">ステージ ' + (levelIndex + 1) + '「' + LEVELS[levelIndex].name + '」</p>' +
@@ -857,9 +867,13 @@
     clearHint();
     hintTimer = setTimeout(showHint, 6000);
   }
-  function showHint() {
+  $('btn-hint').addEventListener('click', function () { showHint(true); });
+  function showHint(manual) {
     if (!state || busy || ended || !$('screen-game').classList.contains('active')) return;
-    if ($('modal').classList.contains('show')) { resetHint(); return; }
+    if (drag || (selected && !manual) || $('modal').classList.contains('show')) { resetHint(); return; }
+    clearHint();
+    clearSelection();
+    if (manual) Sound.play('tap');
     const moves = E.findMoves(state);
     if (!moves.length) return;
     const m = moves[Math.floor(Math.random() * moves.length)];

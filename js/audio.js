@@ -76,6 +76,11 @@
         });
         break;
       }
+      case 'goal':
+        [7, 9, 12].forEach(function (n, i) {
+          tone(noteFreq(n), t + 0.12 + i * 0.08, 0.32, { vol: 0.09, type: 'triangle' });
+        });
+        break;
       case 'create':
         [0, 3, 5, 7].forEach(function (k, i) { tone(noteFreq(k + 2), t + i * 0.05, 0.25, { vol: 0.12, type: 'triangle' }); });
         break;
