@@ -88,6 +88,11 @@ const boardConsistent = (page) => page.evaluate(() => {
   await page.goto(BASE, { waitUntil: 'load' });
   await page.evaluate(() => localStorage.clear());
   await page.reload({ waitUntil: 'load' });
+  // 操作テストの途中で偶然の大連鎖によってクリアしないよう、初面だけ盤面を固定する。
+  await page.evaluate(() => {
+    const createGame = window.KEngine.createGame;
+    window.KEngine.createGame = (level, opts) => createGame(level, level.id === 0 ? { seed: 124 } : opts);
+  });
   await sleep(600);
   check(await page.evaluate(() => !!document.querySelector('#pc0') && !!window.__komorebi), 'game scripts and SVG sprite loaded under subpath');
   await page.screenshot({ path: `${OUT}/01-title-mobile.png` });
@@ -95,7 +100,7 @@ const boardConsistent = (page) => page.evaluate(() => {
   await page.tap('#btn-play');
   await sleep(500);
   check(await page.evaluate(() => document.querySelectorAll('.node').length) >= 20, 'map shows all stages');
-  check(await page.evaluate(() => document.querySelectorAll('.node.locked').length) === 23, 'only stage 1 unlocked at start');
+  check(await page.evaluate(() => document.querySelectorAll('.node.locked').length === KLevels.LEVELS.length - 1), 'only stage 1 unlocked at start');
   await page.screenshot({ path: `${OUT}/02-map-mobile.png` });
 
   await page.tap('.node[data-level="0"]');
@@ -113,12 +118,17 @@ const boardConsistent = (page) => page.evaluate(() => {
 
   // スワイプで有効手
   let m0 = await moves(page);
-  let mv = await findMove(page);
+  await page.tap('#btn-hint');
+  let mv = await page.evaluate(() => Array.from(document.querySelectorAll('.piece.hint'), el => ({
+    r: Number(el.style.getPropertyValue('--y')), c: Number(el.style.getPropertyValue('--x'))
+  })));
+  check(mv.length === 2 && await moves(page) === m0, 'hint highlights two pieces for free');
   await swipe(page, mv[0], mv[1], true);
   await sleep(200);
   await page.screenshot({ path: `${OUT}/05-clearing-mobile.png` });
   await idle(page);
   check((await moves(page)) === m0 - 1, 'valid swipe consumes one move');
+  check(await page.evaluate(() => !document.querySelector('.piece.hint')), 'swiping the suggested pair dismisses the hint');
   check(await boardConsistent(page), 'board consistent after cascade');
 
   // 無効手
@@ -188,7 +198,7 @@ const boardConsistent = (page) => page.evaluate(() => {
   await page.screenshot({ path: `${OUT}/09-lose-mobile.png` });
 
   // しかけのあるステージ
-  for (const lv of [6, 12, 23]) {
+  for (const lv of [6, 12, 23, 24, 25, 26]) {
     await page.evaluate((lv) => { document.getElementById('modal').classList.remove('show'); window.__komorebi.startLevel(lv); }, lv);
     await sleep(1300);
     check(await boardConsistent(page), `stage ${lv + 1} renders consistently`);
@@ -198,7 +208,24 @@ const boardConsistent = (page) => page.evaluate(() => {
     await page.screenshot({ path: `${OUT}/10-stage${lv + 1}-mobile.png` });
     await idle(page);
     check(await boardConsistent(page), `stage ${lv + 1} consistent after a move`);
+    check(await page.evaluate(() => Array.from(document.querySelectorAll('#goals .goal')).every((chip, i) => {
+      const st = window.__komorebi.state;
+      const remaining = KEngine.goalRemaining(st, st.goals[i]);
+      return chip.querySelector('svg') && chip.querySelector('.remaining').textContent === String(remaining || '✓');
+    })), `stage ${lv + 1} keeps goal icons and updates counters`);
   }
+  // つるのアイコンにも span があるため、残数だけが更新されることを確認。
+  check(await page.evaluate(() => {
+    window.__komorebi.startLevel(6);
+    const st = window.__komorebi.state;
+    const chip = document.querySelector('#goals .goal[title="つるをほどく"]');
+    const cell = st.cells.flat().find(c => c.vine);
+    if (!cell) return false;
+    const count = Number(chip.querySelector('.remaining').textContent);
+    cell.vine = 0;
+    window.__komorebi.refresh();
+    return chip.querySelectorAll('svg').length === 2 && chip.querySelector('.remaining').textContent === String(count - 1 || '✓');
+  }), 'vine progress preserves both layers of the icon');
   await page.close();
 }
 
