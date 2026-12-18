@@ -24,7 +24,7 @@ await new Promise((r) => server.listen(0, r));
 const BASE = `http://127.0.0.1:${server.address().port}${PREFIX}`;
 
 const errors = [];
-const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox', '--autoplay-policy=no-user-gesture-required'] });
+const browser = await puppeteer.launch({ headless: true, args: ['--no-sandbox'] });
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 let failed = false;
 const check = (cond, msg) => { console.log((cond ? 'ok   ' : 'FAIL ') + msg); if (!cond) failed = true; };
@@ -92,6 +92,19 @@ const boardConsistent = (page) => page.evaluate(() => {
   await page.evaluate(() => {
     const createGame = window.KEngine.createGame;
     window.KEngine.createGame = (level, opts) => createGame(level, level.id === 0 ? { seed: 124 } : opts);
+    const resolveStep = KEngine.resolveStep, play = KSound.play;
+    const run = window.testRun = { best: 0, won: false, bonus: 0, stars: 0 };
+    KEngine.resolveStep = (st) => {
+      const step = resolveStep(st);
+      if (step && !run.won) run.best = Math.max(run.best, step.chain);
+      if (step && run.won) run.bonus = step.chain += 20;
+      return step;
+    };
+    KSound.play = (name, arg) => {
+      if (name === 'win') run.won = true;
+      if (name === 'star') run.stars++;
+      return play(name, arg);
+    };
   });
   await sleep(600);
   check(await page.evaluate(() => !!document.querySelector('#pc0') && !!window.__komorebi), 'game scripts and SVG sprite loaded under subpath');
@@ -99,7 +112,7 @@ const boardConsistent = (page) => page.evaluate(() => {
 
   await page.tap('#btn-play');
   await sleep(500);
-  check(await page.evaluate(() => document.querySelectorAll('.node').length) >= 20, 'map shows all stages');
+  check(await page.evaluate(() => document.querySelectorAll('.node').length === 27 && document.querySelectorAll('.area-title').length === 5), 'map shows all 27 stages and 5 areas');
   check(await page.evaluate(() => document.querySelectorAll('.node.locked').length === KLevels.LEVELS.length - 1), 'only stage 1 unlocked at start');
   await page.screenshot({ path: `${OUT}/02-map-mobile.png` });
 
@@ -164,21 +177,38 @@ const boardConsistent = (page) => page.evaluate(() => {
   check((await moves(page)) === m0 - 1, 'tap-tap selection swaps pieces');
 
   // クリア演出と保存
-  await page.evaluate(() => { window.__komorebi.state.score = 2990; });
+  await page.evaluate(() => {
+    window.__komorebi.state.score = window.__komorebi.state.level.stars[2] - 10;
+    window.testRun.result = new Promise((resolve) => {
+      const body = document.getElementById('modal-body');
+      const observer = new MutationObserver(() => {
+        const retry = body.querySelector('#m-retry');
+        if (!body.querySelector('#result-stars')) return;
+        observer.disconnect();
+        const { best, bonus, stars } = window.testRun;
+        const shown = body.querySelector('.chain-record').textContent.includes(best + '連鎖');
+        retry.click();
+        resolve({ best, bonus, stars, shown });
+      });
+      observer.observe(body, { childList: true });
+    });
+  });
   mv = await findMove(page);
   await swipe(page, mv[0], mv[1], true);
   await sleep(1700);
   await page.screenshot({ path: `${OUT}/06-clear-banner-mobile.png` });
-  for (let i = 0; i < 100; i++) {
-    if (await page.evaluate(() => !!document.getElementById('result-stars'))) break;
-    await sleep(300);
-  }
-  await sleep(1500);
-  check(await page.evaluate(() => !!document.getElementById('result-stars')), 'result dialog appears after clearing');
-  await page.screenshot({ path: `${OUT}/07-result-mobile.png` });
+  await page.waitForFunction(() => window.testRun.won && !window.__komorebi.ended, { timeout: 35000 });
+  const record = await page.evaluate(() => window.testRun.result);
   const saved = await page.evaluate(() => JSON.parse(localStorage.getItem('komorebi-match-v1') || '{}'));
   check(saved.stars && saved.stars['0'] >= 1, 'progress saved to localStorage');
-  await page.tap('#m-map');
+  check(record.shown && record.bonus > record.best && saved.bestChain?.['0'] === record.best, 'only the longest pre-bonus chain counts toward the result record');
+  await sleep(1200);
+  check(record.stars < saved.stars['0'] && await page.evaluate(() => testRun.stars) === record.stars, 'leaving the result for retry cancels pending star cues');
+  check(await page.$eval('#chain-record', el => el.textContent.includes('今回 –') && /ベスト [0-9]+/.test(el.textContent)), 'retry starts a fresh chain count with the saved best');
+  await page.tap('#btn-pause');
+  await sleep(320);
+  await page.tap('#m-quit');
+  await page.waitForSelector('#screen-map.active');
   await sleep(600);
   check(await page.evaluate(() => !document.querySelector('.node[data-level="1"]').classList.contains('locked')), 'stage 2 unlocked on the map');
   await page.screenshot({ path: `${OUT}/08-map-after-mobile.png` });
@@ -279,6 +309,121 @@ const boardConsistent = (page) => page.evaluate(() => {
   check((await moves(page)) === m1 - 1, 'rainbow + bomb combo resolves');
   check(await boardConsistent(page), 'board consistent after combo');
   await page.close();
+}
+
+/* ---------- Web Audio ---------- */
+{
+  const context = await browser.createBrowserContext();
+  const page = await context.newPage();
+  watch(page, 'audio');
+  await page.evaluateOnNewDocument(() => {
+    const a = window.audioTest = { ctx: null, analyser: null, timers: new Set() };
+    const AC = AudioContext, connect = AudioNode.prototype.connect;
+    window.AudioContext = class extends AC {
+      constructor() {
+        super();
+        a.ctx = this;
+        a.analyser = this.createAnalyser();
+      }
+    };
+    AudioNode.prototype.connect = function (destination, ...args) {
+      if (a.ctx && destination === a.ctx.destination) connect.call(this, a.analyser);
+      return connect.call(this, destination, ...args);
+    };
+    const set = window.setInterval, clear = window.clearInterval;
+    window.setInterval = (...args) => {
+      const id = set(...args);
+      a.timers.add(id);
+      return id;
+    };
+    window.clearInterval = (id) => { a.timers.delete(id); clear(id); };
+  });
+  await page.goto(BASE);
+  await page.evaluate(() => localStorage.setItem('komorebi-match-v1', JSON.stringify({
+    v: 1, stars: { 23: 3 }, best: { 23: 12000 }, settings: { sfx: false, bgm: true }
+  })));
+  await page.reload();
+  check(await page.evaluate(() => !audioTest.ctx), 'audio waits for the first user gesture');
+  await page.click('#btn-settings');
+  const peak = () => page.evaluate(() => {
+    if (!audioTest.analyser) return 0;
+    const data = new Float32Array(audioTest.analyser.fftSize);
+    audioTest.analyser.getFloatTimeDomainData(data);
+    return data.reduce((max, value) => Math.max(max, Math.abs(value)), 0);
+  });
+  async function audible() {
+    const end = Date.now() + 1500;
+    while (Date.now() < end) {
+      if (await peak() > 0.002) return true;
+      await sleep(35);
+    }
+    return false;
+  }
+  const timerCount = () => page.evaluate(() => audioTest.timers.size);
+  check(await audible() && await timerCount() === 1, 'a real Web Audio signal starts after clicking, even with SE muted');
+  await page.click('#t-bgm');
+  await sleep(230);
+  check(await peak() < 0.0001 && await timerCount() === 0, 'BGM mute silences already sounding and queued notes');
+  await page.click('#t-sfx');
+  await page.evaluate(() => KSound.play('rainbow'));
+  check(await audible() && await timerCount() === 0, 'special effects remain audible with BGM muted');
+  await page.click('#t-sfx');
+  await sleep(230);
+  check(await peak() < 0.0001, 'SE mute cancels a multi-note cue');
+
+  const cues = ['tap', 'swap', 'invalid', 'match', 'goal', 'create', 'line', 'bomb',
+    'rainbow', 'rock', 'vine', 'shuffle', 'star', 'win', 'lose', 'bonus'];
+  const silent = [];
+  for (const cue of cues) {
+    await page.evaluate(() => KSound.setSfx(false));
+    await sleep(80);
+    await page.evaluate((name) => {
+      KSound.setSfx(true);
+      KSound.play(name, 3);
+    }, cue);
+    await sleep(60);
+    if (!await audible()) silent.push(cue);
+  }
+  await page.evaluate(() => KSound.setSfx(false));
+  check(silent.length === 0, `all ${cues.length} effect cues emit audio${silent.length ? ': silent ' + silent.join(', ') : ''}`);
+
+  await page.click('#t-bgm');
+  await page.click('#m-close');
+  await page.click('#btn-play');
+  await page.click('.node[data-level="24"]');
+  await page.click('#m-start');
+  check(await page.$eval('#area-label', el => el.textContent.includes('あけぼのの丘')), 'a v1 save still unlocks the dawn area at stage 25');
+  await page.click('#btn-pause');
+  await page.click('#m-resume');
+  await page.click('#btn-pause');
+  await page.click('#m-restart');
+  check(await audible() && await timerCount() === 1, 'pause, resume and retry keep just one BGM scheduler');
+
+  const visibility = (hidden) => page.evaluate((hidden) => {
+    Object.defineProperty(document, 'hidden', { value: hidden, configurable: true });
+    document.dispatchEvent(new Event('visibilitychange'));
+  }, hidden);
+  await visibility(true);
+  await page.waitForFunction(() => audioTest.ctx?.state === 'suspended');
+  check(await timerCount() === 0, 'a hidden page suspends Web Audio and removes the BGM timer');
+  await sleep(450);
+  await visibility(false);
+  await page.waitForFunction(() => audioTest.ctx?.state === 'running' && audioTest.timers.size === 1);
+  await sleep(75);
+  check(await audible() && await timerCount() === 1, 'returning to the page restores a single audible track');
+  await page.click('#btn-pause');
+  await page.click('#m-set');
+  await page.click('#t-bgm');
+  await visibility(true);
+  await visibility(false);
+  await page.waitForFunction(() => audioTest.ctx?.state === 'running');
+  await sleep(230);
+  check(await peak() < 0.0001 && await timerCount() === 0, 'returning to the page respects the BGM mute setting');
+  await page.reload();
+  await page.click('#btn-settings');
+  check(await page.$eval('#t-bgm', el => el.getAttribute('aria-pressed') === 'false') &&
+    await page.$eval('#t-sfx', el => el.getAttribute('aria-pressed') === 'false'), 'both mute settings survive reloading');
+  await context.close();
 }
 
 /* ---------- スマホ横 ---------- */

@@ -43,3 +43,31 @@ test('corrupted or unavailable storage falls back to defaults', () => {
   b.recordResult(0, 3, 10);
   assert.equal(b.stars(0), 3);
 });
+
+test('a v1 save keeps old progress and settings while adding per-stage chain records', () => {
+  const storage = memoryStorage();
+  storage.setItem('k', JSON.stringify({
+    v: 1, stars: { 23: 3 }, best: { 23: 12000 }, settings: { sfx: false, bgm: true }, seenTips: { intro: true }
+  }));
+  const save = createSave(storage, 'k');
+  assert.equal(save.bestChain(23), 0);
+  assert.equal(save.isUnlocked(24), true);
+  assert.equal(save.recordResult(23, 0, 1000, 25).chainImproved, false);
+  assert.equal(save.recordResult(23, 2, 6000, 5).chainImproved, true);
+  assert.equal(save.recordResult(23, 3, 11000, 4).chainImproved, false);
+  assert.equal(save.recordResult(23, 3, 11000, 4.5).chainImproved, false);
+  assert.equal(save.recordResult(24, 1, 2000, 3).chainImproved, true);
+
+  const again = createSave(storage, 'k');
+  assert.equal(again.data.v, 1);
+  assert.equal(again.stars(23), 3);
+  assert.equal(again.best(23), 12000);
+  assert.equal(again.bestChain(23), 5);
+  assert.equal(again.bestChain(24), 3);
+  assert.equal(again.setting('sfx'), false);
+  assert.equal(again.setting('bgm'), true);
+  assert.equal(again.seenTip('intro'), true);
+  again.reset();
+  assert.equal(createSave(storage, 'k').bestChain(23), 0);
+  assert.equal(createSave(storage, 'k').setting('sfx'), false);
+});
