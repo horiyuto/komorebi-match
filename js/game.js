@@ -24,22 +24,24 @@
 
   document.getElementById('sprite-host').innerHTML = Art.sprite;
   Sound.setSfx(save.setting('sfx') !== false);
-  Sound.setBgm(false);
-  let bgmWanted = save.setting('bgm') !== false;
-
-  let unlocked = false;
-  function unlockAudio() {
-    if (unlocked) return;
-    unlocked = true;
-    Sound.unlock();
-    Sound.setBgm(bgmWanted);
-  }
-  window.addEventListener('pointerdown', unlockAudio, { capture: true });
-  window.addEventListener('keydown', unlockAudio, { capture: true });
+  Sound.setBgm(save.setting('bgm') !== false);
+  window.addEventListener('pointerdown', function (e) { if (e.pointerType === 'mouse') Sound.unlock(); }, { capture: true });
+  window.addEventListener('pointerup', function (e) { if (e.pointerType !== 'mouse') Sound.unlock(); }, { capture: true });
+  window.addEventListener('keydown', Sound.unlock, { capture: true });
 
   /* ---------- 画面切り替え ---------- */
   function showScreen(name) {
-    $('app').dataset.theme = name === 'game' ? AREAS[LEVELS[levelIndex].area].theme : '';
+    let theme = '';
+    if (name === 'game') {
+      const area = LEVELS[levelIndex].area;
+      const areaStart = LEVELS.findIndex(function (lv) { return lv.area === area; });
+      theme = AREAS[area].theme;
+      Sound.setScene(theme, Math.floor((levelIndex - areaStart) / 2));
+    } else {
+      if ($('screen-game').classList.contains('active')) Sound.stopEffects();
+      Sound.setScene();
+    }
+    $('app').dataset.theme = theme;
     document.querySelectorAll('.screen').forEach(function (s) { s.classList.toggle('active', s.id === 'screen-' + name); });
     if (name === 'map') renderMap();
     if (name === 'game') requestAnimationFrame(layoutBoard);
@@ -55,8 +57,9 @@
   }
 
   /* ---------- モーダル ---------- */
-  let modalOnClose = null;
+  let modalOnClose = null, modalReturnFocus = null;
   function openModal(html, onClose) {
+    if (!$('modal').classList.contains('show')) modalReturnFocus = document.activeElement;
     $('modal-body').innerHTML = html;
     $('modal').classList.add('show');
     $('modal').setAttribute('aria-hidden', 'false');
@@ -65,6 +68,9 @@
     if (first) first.focus({ preventScroll: true });
   }
   function closeModal() {
+    if (modalReturnFocus && modalReturnFocus.isConnected) modalReturnFocus.focus({ preventScroll: true });
+    if ($('modal').contains(document.activeElement)) document.activeElement.blur();
+    modalReturnFocus = null;
     $('modal').classList.remove('show');
     $('modal').setAttribute('aria-hidden', 'true');
     const cb = modalOnClose; modalOnClose = null;
@@ -121,6 +127,7 @@
       '<div class="howto">' +
       '<p>となりあうピースを<b>スワイプ</b>（PCはドラッグ、またはクリックで2つ選ぶ）して入れかえ、同じ種類を<b>縦か横に3つ以上</b>そろえると消えます。そろわない入れかえは元にもどり、手数はへりません。</p>' +
       '<p>決められた<b>手数</b>のうちに、画面上の<b>目標</b>を全部達成するとクリア！ 残った手数はボーナスになります。</p>' +
+      '<p><b>連鎖ベスト</b>：クリアした回の最長連鎖をステージごとに記録します。クリア後のボーナス連鎖は入りません。</p>' +
       '<h3>とくべつなピース</h3>' +
       '<div class="row">' + sp('sp-row') + '<div><b>かぜのつぼみ</b>（4つ一列）<br>横または縦の1列をまるごと消す</div></div>' +
       '<div class="row">' + sp('sp-bomb') + '<div><b>はじけの実</b>（L字・T字）<br>まわり3×3をはじけさせる</div></div>' +
@@ -141,20 +148,23 @@
     const render = function () {
       openModal(
         '<h2>せってい</h2>' +
-        '<div class="setting-row"><span>効果音</span><button class="toggle' + (Sound.sfx ? ' on' : '') + '" id="t-sfx" aria-label="効果音"></button></div>' +
-        '<div class="setting-row"><span>BGM</span><button class="toggle' + (bgmWanted ? ' on' : '') + '" id="t-bgm" aria-label="BGM"></button></div>' +
+        '<div class="setting-row"><span>効果音</span><button class="toggle' + (Sound.sfx ? ' on' : '') + '" id="t-sfx" aria-label="効果音" aria-pressed="' + Sound.sfx + '"></button></div>' +
+        '<div class="setting-row"><span>BGM</span><button class="toggle' + (Sound.bgm ? ' on' : '') + '" id="t-bgm" aria-label="BGM" aria-pressed="' + Sound.bgm + '"></button></div>' +
         '<div class="modal-actions"><button class="btn primary" id="m-close">とじる</button></div>' +
         '<button class="link-btn" id="m-reset">進捗をリセット</button>',
         onClose
       );
       $('t-sfx').addEventListener('click', function () {
         Sound.setSfx(!Sound.sfx); save.setSetting('sfx', Sound.sfx);
-        this.classList.toggle('on', Sound.sfx); Sound.play('tap');
+        this.classList.toggle('on', Sound.sfx);
+        this.setAttribute('aria-pressed', Sound.sfx);
+        Sound.play('tap');
       });
       $('t-bgm').addEventListener('click', function () {
-        bgmWanted = !bgmWanted; save.setSetting('bgm', bgmWanted);
-        Sound.setBgm(bgmWanted && unlocked);
-        this.classList.toggle('on', bgmWanted); Sound.play('tap');
+        Sound.setBgm(!Sound.bgm); save.setSetting('bgm', Sound.bgm);
+        this.classList.toggle('on', Sound.bgm);
+        this.setAttribute('aria-pressed', Sound.bgm);
+        Sound.play('tap');
       });
       bindModal({
         'm-close': closeModal,
@@ -249,6 +259,7 @@
   function openLevelIntro(i) {
     const lv = LEVELS[i];
     const best = save.best(i);
+    const bestChain = save.bestChain(i);
     let goals = '';
     lv.goals.forEach(function (g) {
       let target = g.target;
@@ -266,6 +277,7 @@
       '<p style="margin:4px 0">' + goalText + '<br>手数 <b>' + lv.moves + '</b> 回のうちに達成しよう！</p>' +
       (lv.tip ? '<div class="tip">💡 ' + lv.tip + '</div>' : '') +
       (best ? '<p style="margin:4px 0;font-size:13px;color:#8a6a3a">ハイスコア ' + best.toLocaleString() + '</p>' : '') +
+      (bestChain ? '<p class="chain-record">連鎖ベスト ' + bestChain + '連鎖</p>' : '') +
       '<div class="modal-actions"><button class="btn primary big" id="m-start">はじめる</button><button class="btn small" id="m-cancel">もどる</button></div>'
     );
     bindModal({
@@ -277,14 +289,18 @@
   /* ---------- ゲーム本体 ---------- */
   const boardEl = $('board'), tilesEl = $('tiles'), piecesEl = $('pieces'), overEl = $('overlays'), fxEl = $('fx');
   let state = null, levelIndex = 0, busy = false, selected = null, ended = false;
+  let runBestChain = 0;
   let pieceEls = new Map(), tileEls = [], obEls = [];
   let cellSize = 44, hintTimer = null, skipRequested = false, runToken = 0;
 
   function startLevel(i) {
     levelIndex = i;
     runToken++;
+    Sound.stopEffects();
+    Sound.play('tap');
     state = E.createGame(LEVELS[i]);
     busy = false; selected = null; ended = false; skipRequested = false; speed = 1;
+    runBestChain = 0; bonusRunning = false;
     drag = null;
     $('area-label').textContent = AREAS[LEVELS[i].area].name + '  /  ステージ ' + (i + 1);
     $('stage-label').textContent = LEVELS[i].name;
@@ -481,6 +497,8 @@
     }
     const markEls = $('score-marks').children;
     const done = E.goalsDone(state);
+    Sound.setLift(!ended && state.moves <= state.level.moves / 2);
+    $('chain-record').textContent = '連鎖　今回 ' + (runBestChain || '–') + ' / ベスト ' + (save.bestChain(levelIndex) || '–');
     for (let s = 0; s < markEls.length; s++) {
       markEls[s].classList.toggle('on', s === 0 ? done : state.score >= stars[s]);
     }
@@ -489,14 +507,16 @@
       $('goals').innerHTML = state.goals.map(function (g, i) { return goalChip(g, rem[i]); }).join('');
     } else {
       const chips = $('goals').children;
+      let completed = false;
       rem.forEach(function (n, i) {
         if (lastHud.rem[i] === n) return;
         const chip = chips[i];
         chip.querySelector('.remaining').textContent = n === 0 ? '✓' : n;
-        if (n === 0 && !ended) Sound.play('goal');
+        if (n === 0) completed = true;
         chip.classList.toggle('done', n === 0);
         chip.classList.remove('bump'); void chip.offsetWidth; chip.classList.add('bump');
       });
+      if (completed && !ended) Sound.play('goal');
     }
     lastHud = { moves: state.moves, rem: rem };
   }
@@ -583,6 +603,7 @@
         [elA, elB].forEach(function (el) { el.classList.remove('fall'); el.style.transitionDuration = '140ms'; });
         setXY(elA, b.r, b.c); setXY(elB, a.r, a.c);
         await sleep(150);
+        if (token !== runToken) return;
         Sound.play('invalid');
         setXY(elA, a.r, a.c); setXY(elB, b.r, b.c);
         await sleep(150);
@@ -608,9 +629,8 @@
   /* ---------- 消去と落下の演出 ---------- */
   async function runResolution(token) {
     let step;
-    while ((step = E.resolveStep(state))) {
-      if (token !== runToken) return;
-      await animateClear(step);
+    while (token === runToken && (step = E.resolveStep(state))) {
+      await animateClear(step, token);
       if (token !== runToken) return;
       const g = E.applyGravity(state);
       const spawnFrom = new Map();
@@ -672,12 +692,12 @@
   }
 
   const COMBO_WORDS = ['', '', 'いいね！', 'すごい！', 'すばらしい！', 'こもれびー！'];
-  async function animateClear(step) {
+  async function animateClear(step, token) {
     const types = step.effects.map(function (e) { return e.type; });
     if (types.indexOf('all') >= 0 || types.indexOf('rainbow') >= 0) Sound.play('rainbow');
     else if (types.indexOf('bomb') >= 0) Sound.play('bomb');
     else if (types.indexOf('row') >= 0 || types.indexOf('col') >= 0) Sound.play('line');
-    if (step.matched) Sound.play('match', step.chain);
+    if (step.matched || (step.chain >= 2 && !bonusRunning)) Sound.play('match', step.chain);
     if (step.created.length) Sound.play('create');
     step.effects.forEach(drawEffect);
     const many = step.cleared.length > 16;
@@ -700,6 +720,7 @@
       const el = addFx('float-score', { left: ((sc / n + 0.5) * cellSize) + 'px', top: ((sr / n + 0.5) * cellSize) + 'px' }, '+' + step.gained);
       setTimeout(function () { el.remove(); }, 850);
     }
+    if (!bonusRunning) runBestChain = Math.max(runBestChain, step.chain);
     if (step.chain >= 2 && !bonusRunning) {
       const previous = fxEl.querySelector('.combo-text');
       if (previous) previous.remove();
@@ -708,6 +729,7 @@
     }
     updateHud();
     await sleep(170 * speed);
+    if (token !== runToken) return;
     sync(null);
     await sleep(100 * speed);
   }
@@ -796,7 +818,7 @@
     await sleep(350);
     if (token !== runToken) return;
     const stars = E.starsFor(state);
-    const res = save.recordResult(levelIndex, stars, state.score);
+    const res = save.recordResult(levelIndex, stars, state.score, runBestChain);
     showResult(stars, res);
   }
 
@@ -810,13 +832,18 @@
       '<h2>ステージ ' + (levelIndex + 1) + ' クリア！</h2><p class="sub">' + lv.name + '</p>' +
       '<div class="result-stars" id="result-stars">' + starHtml + '</div>' +
       '<div class="result-score">' + state.score.toLocaleString() + (res.newBest ? '<span class="badge">ハイスコア！</span>' : '') + '</div>' +
+      '<p class="chain-record">最長 ' + runBestChain + '連鎖' + (res.chainImproved ? '<span class="badge">連鎖ベスト更新！</span>' : '') + '</p>' +
       (allClear ? '<div class="tip">🌳 森に朝がやってきたよ！ 全ステージクリアおめでとう！ 星3つをめざしてみよう。</div>' : '') +
       '<div class="modal-actions">' + (next ? '<button class="btn primary big" id="m-next">つぎへ</button>' : '') +
       '<div class="modal-actions row"><button class="btn small" id="m-retry">もう一度</button><button class="btn small" id="m-map">地図へ</button></div></div>'
     );
-    const els = $('result-stars').children;
+    const resultStars = $('result-stars');
     for (let s = 0; s < stars; s++) {
-      setTimeout(function () { if (els[s]) { els[s].classList.add('on'); Sound.play('star', s); } }, 300 + s * 380);
+      setTimeout(function () {
+        if (!resultStars.isConnected || !$('modal').classList.contains('show')) return;
+        resultStars.children[s].classList.add('on');
+        Sound.play('star', s);
+      }, 300 + s * 380);
     }
     bindModal({
       'm-next': function () { closeModal(); showScreen('map'); openLevelIntro(levelIndex + 1); },

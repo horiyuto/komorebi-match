@@ -6,15 +6,15 @@
   'use strict';
 
   function defaults() {
-    return { v: 1, stars: {}, best: {}, settings: { sfx: true, bgm: true }, seenTips: {} };
+    return { v: 1, stars: {}, best: {}, bestChain: {}, settings: { sfx: true, bgm: true }, seenTips: {} };
   }
 
-  function sanitizeMap(obj) {
+  function sanitizeMap(obj, integersOnly) {
     const out = {};
     if (obj && typeof obj === 'object') {
       Object.keys(obj).forEach(function (k) {
         const n = Number(obj[k]);
-        if (isFinite(n) && n > 0) out[k] = n;
+        if (isFinite(n) && n > 0 && (!integersOnly || Number.isSafeInteger(n))) out[k] = n;
       });
     }
     return out;
@@ -34,6 +34,7 @@
           v: 1,
           stars: sanitizeMap(d.stars),
           best: sanitizeMap(d.best),
+          bestChain: sanitizeMap(d.bestChain, true),
           settings: Object.assign(base.settings, d.settings && typeof d.settings === 'object' ? d.settings : {}),
           seenTips: Object.assign({}, d.seenTips)
         };
@@ -50,6 +51,7 @@
       get data() { return data; },
       stars: function (i) { return data.stars[i] || 0; },
       best: function (i) { return data.best[i] || 0; },
+      bestChain: function (i) { return data.bestChain[i] || 0; },
       isUnlocked: function (i) { return i === 0 || (data.stars[i - 1] || 0) > 0; },
       highestUnlocked: function (n) {
         let h = 0;
@@ -59,14 +61,16 @@
       totalStars: function () {
         return Object.keys(data.stars).reduce(function (a, k) { return a + data.stars[k]; }, 0);
       },
-      recordResult: function (i, stars, score) {
+      recordResult: function (i, stars, score, chain) {
         const prevStars = data.stars[i] || 0;
         const prevBest = data.best[i] || 0;
         if (stars > prevStars) data.stars[i] = stars;
         const newBest = score > prevBest;
         if (newBest) data.best[i] = score;
+        const chainImproved = stars > 0 && Number.isSafeInteger(chain) && chain > api.bestChain(i);
+        if (chainImproved) data.bestChain[i] = chain;
         persist();
-        return { newBest: newBest, starsImproved: stars > prevStars, firstClear: prevStars === 0 && stars > 0 };
+        return { newBest: newBest, chainImproved: chainImproved, starsImproved: stars > prevStars, firstClear: prevStars === 0 && stars > 0 };
       },
       setting: function (k) { return data.settings[k]; },
       setSetting: function (k, v) { data.settings[k] = v; persist(); },

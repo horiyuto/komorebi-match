@@ -185,6 +185,7 @@ button { font-family: inherit; color: inherit; }
 @keyframes bump { 50% { transform: scale(1.2); } }
 .scorebar { display: flex; align-items: center; gap: 8px; }
 .score-num { font-weight: 800; font-size: 12px; min-width: 80px; color: #6b4a22; }
+.chain-record { font-size: 11px; font-weight: 800; color: #6b4a22; }
 #score { font-size: 16px; }
 .scorebar { padding-right: 8px; }
 #guide { display: none; }

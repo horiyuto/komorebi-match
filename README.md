@@ -28,6 +28,9 @@
 
 5つのエリア・全27ステージ。ステージ24をクリアすると「あけぼのの丘」に進めます。進捗（星・ハイスコア）と効果音/BGMの設定はブラウザの localStorage に保存されます。
 
+- **連鎖ベスト**: クリアした回の最長連鎖をステージごとに保存します。クリア後のボーナス連鎖は入りません。
+- **森の音楽**: はじめの操作で音が鳴ります。5エリアそれぞれに16小節の曲があり、同じエリアでもステージによって曲の入り方が変わります。手数を半分使うと、木琴の伴奏が加わります。効果音とBGMは「せってい」で別々に切り替えられます。
+
 ## 開発
 
 外部ライブラリ・外部アセットなしの静的サイトです（HTML/CSS/JavaScript、絵はSVG、音はWeb Audioで合成）。
@@ -40,12 +43,13 @@ js/engine.js   盤面ロジック（DOM非依存、Node.jsでテスト可能）
 js/levels.js   ステージデータ
 js/save.js     進捗保存
 js/art.js      SVGアート
-js/audio.js    効果音・BGM
+js/music.js    エリアごとの曲と編曲
+js/audio.js    効果音と楽器の合成・BGM再生
 js/game.js     画面と操作
 ```
 
 ```sh
-node --test tests/engine.test.js tests/save.test.js   # ロジックのテスト
+node --test                                            # ロジックのテスト
 node tools/simulate.js                                # ボットによる難易度シミュレーション
 npm install --no-save puppeteer && node tests/e2e.mjs # ブラウザテスト（/komorebi-match/ サブパスで配信）
 ```
