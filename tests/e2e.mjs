@@ -9,7 +9,7 @@ const ROOT = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const PREFIX = '/komorebi-match/';
 const OUT = path.join(ROOT, 'artifacts');
 fs.mkdirSync(OUT, { recursive: true });
-const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml' };
+const TYPES = { '.html': 'text/html; charset=utf-8', '.js': 'text/javascript; charset=utf-8', '.css': 'text/css; charset=utf-8', '.svg': 'image/svg+xml', '.mp3': 'audio/mpeg' };
 
 const server = http.createServer((req, res) => {
   const url = decodeURIComponent(req.url.split('?')[0]);
@@ -32,7 +32,8 @@ const check = (cond, msg) => { console.log((cond ? 'ok   ' : 'FAIL ') + msg); if
 function watch(page, label) {
   page.on('pageerror', (e) => errors.push(`${label} pageerror: ${e.message}`));
   page.on('console', (m) => { if (m.type() === 'error') errors.push(`${label} console: ${m.text()}`); });
-  page.on('requestfailed', (r) => errors.push(`${label} requestfailed: ${r.url()}`));
+  // ページの再読み込みで取得中の音源が打ち切られるのは失敗ではない
+  page.on('requestfailed', (r) => { if (r.failure()?.errorText !== 'net::ERR_ABORTED') errors.push(`${label} requestfailed: ${r.url()}`); });
   page.on('response', (r) => { if (r.status() >= 400) errors.push(`${label} HTTP ${r.status()}: ${r.url()}`); });
 }
 
@@ -311,62 +312,153 @@ const boardConsistent = (page) => page.evaluate(() => {
   await page.close();
 }
 
-/* ---------- Web Audio ---------- */
+/* ---------- Web Audio（スマホ縦・タッチ） ---------- */
+// 出力の手前にアナライザを挟み、長い音源（BGM）の再生・停止をすべて記録する
+function installAudioProbe() {
+  const a = window.audioTest = { ctx: null, analyser: null, out: null, sources: [], seekNearEnd: 0 };
+  const AC = AudioContext, connect = AudioNode.prototype.connect;
+  window.AudioContext = class extends AC {
+    constructor(...args) {
+      super(...args);
+      a.ctx = this;
+      a.analyser = this.createAnalyser();
+    }
+  };
+  AudioNode.prototype.connect = function (destination, ...args) {
+    if (a.ctx && destination === a.ctx.destination && !a.out) {
+      a.out = this;
+      connect.call(this, a.analyser);
+    }
+    return connect.call(this, destination, ...args);
+  };
+  const start = AudioBufferSourceNode.prototype.start, stop = AudioBufferSourceNode.prototype.stop;
+  AudioBufferSourceNode.prototype.start = function (when = 0, offset = 0, ...rest) {
+    if (this.buffer && this.buffer.duration > 30) {
+      if (a.seekNearEnd) offset = this.loopEnd - a.seekNearEnd;
+      this.stopAt = Infinity;
+      a.sources.push({ node: this, when: Math.max(when, this.context.currentTime), offset, channels: this.buffer.numberOfChannels });
+    }
+    return start.call(this, when, offset, ...rest);
+  };
+  AudioBufferSourceNode.prototype.stop = function (when = 0) {
+    this.stopAt = Math.max(when, this.context.currentTime);
+    return stop.call(this, when);
+  };
+  a.playing = (channels) => a.sources.filter((s) => s.channels === channels && s.node.stopAt > a.ctx.currentTime).length;
+  a.main = () => a.sources.filter((s) => s.channels === 2).at(-1);
+  a.peak = () => {
+    if (!a.analyser) return 0;
+    const data = new Float32Array(a.analyser.fftSize);
+    a.analyser.getFloatTimeDomainData(data);
+    return data.reduce((max, value) => Math.max(max, Math.abs(value)), 0);
+  };
+  // 実際の出力（マスター）をそのまま録る
+  a.record = (seconds) => new Promise((resolve) => {
+    const ctx = a.ctx, proc = ctx.createScriptProcessor(1024, 2, 2), mute = ctx.createGain();
+    const left = [], right = [];
+    let total = 0, t0 = null;
+    mute.gain.value = 0;
+    proc.onaudioprocess = (e) => {
+      if (t0 === null) t0 = e.playbackTime;
+      left.push(new Float32Array(e.inputBuffer.getChannelData(0)));
+      right.push(new Float32Array(e.inputBuffer.getChannelData(1)));
+      total += e.inputBuffer.length;
+      if (total < seconds * ctx.sampleRate) return;
+      proc.onaudioprocess = null;
+      a.out.disconnect(proc);
+      proc.disconnect();
+      const x = new Float32Array(total);
+      let i = 0;
+      left.forEach((chunk, k) => { for (let j = 0; j < chunk.length; j++) x[i++] = (chunk[j] + right[k][j]) / 2; });
+      resolve({ t0, sampleRate: ctx.sampleRate, x });
+    };
+    connect.call(a.out, proc);
+    connect.call(proc, mute);
+    connect.call(mute, ctx.destination);
+  });
+  // ブラウザがデコードした音源で、ループの継ぎ目の段差を測る
+  a.seam = () => {
+    const s = a.main().node, b = s.buffer, sr = b.sampleRate;
+    const ls = Math.round(s.loopStart * sr), le = Math.round(s.loopEnd * sr), n = Math.round(0.5 * sr);
+    let err = 0, sig = 0;
+    for (let ch = 0; ch < b.numberOfChannels; ch++) {
+      const d = b.getChannelData(ch);
+      for (let i = 0; i < n; i++) { const e = d[ls + i] - d[le + i]; err += e * e; sig += d[le + i] * d[le + i]; }
+    }
+    const d = b.getChannelData(0), steps = [];
+    for (let i = le - sr; i < le; i++) steps.push(Math.abs(d[i] - d[i - 1]));
+    steps.sort((p, q) => p - q);
+    return {
+      sampleRate: sr, seconds: b.duration, errDb: 10 * Math.log10(err / sig),
+      jump: Math.abs(d[ls] - d[le - 1]), typical: steps[steps.length >> 1], p99: steps[Math.floor(steps.length * 0.99)]
+    };
+  };
+  // 録音した出力のうち、ループの継ぎ目のまわりだけが不自然にとがったり途切れたりしていないか
+  a.wrapReport = (x, sampleRate, wrapIndex) => {
+    const win = Math.round(0.15 * sampleRate), skip = Math.round(0.5 * sampleRate);
+    let near = 0, far = 0;
+    for (let i = skip; i < x.length; i++) {
+      const e = Math.abs(x[i] - 2 * x[i - 1] + x[i - 2]);
+      if (Math.abs(i - wrapIndex) <= win) near = Math.max(near, e); else far = Math.max(far, e);
+    }
+    const frame = Math.round(0.02 * sampleRate), rms = [];
+    for (let s = wrapIndex - 15 * frame; s < wrapIndex + 15 * frame; s += frame) {
+      let sum = 0;
+      for (let i = s; i < s + frame; i++) sum += x[i] * x[i];
+      rms.push(Math.sqrt(sum / frame));
+    }
+    const sorted = [...rms].sort((p, q) => p - q);
+    return { near, far, minRatio: sorted[0] / sorted[sorted.length >> 1], rmsDb: 20 * Math.log10(sorted[sorted.length >> 1]) };
+  };
+}
+
 {
   const context = await browser.createBrowserContext();
   const page = await context.newPage();
   watch(page, 'audio');
-  await page.evaluateOnNewDocument(() => {
-    const a = window.audioTest = { ctx: null, analyser: null, timers: new Set() };
-    const AC = AudioContext, connect = AudioNode.prototype.connect;
-    window.AudioContext = class extends AC {
-      constructor() {
-        super();
-        a.ctx = this;
-        a.analyser = this.createAnalyser();
-      }
-    };
-    AudioNode.prototype.connect = function (destination, ...args) {
-      if (a.ctx && destination === a.ctx.destination) connect.call(this, a.analyser);
-      return connect.call(this, destination, ...args);
-    };
-    const set = window.setInterval, clear = window.clearInterval;
-    window.setInterval = (...args) => {
-      const id = set(...args);
-      a.timers.add(id);
-      return id;
-    };
-    window.clearInterval = (id) => { a.timers.delete(id); clear(id); };
-  });
+  await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  await page.evaluateOnNewDocument(installAudioProbe);
   await page.goto(BASE);
   await page.evaluate(() => localStorage.setItem('komorebi-match-v1', JSON.stringify({
     v: 1, stars: { 23: 3 }, best: { 23: 12000 }, settings: { sfx: false, bgm: true }
   })));
   await page.reload();
   check(await page.evaluate(() => !audioTest.ctx), 'audio waits for the first user gesture');
-  await page.click('#btn-settings');
-  const peak = () => page.evaluate(() => {
-    if (!audioTest.analyser) return 0;
-    const data = new Float32Array(audioTest.analyser.fftSize);
-    audioTest.analyser.getFloatTimeDomainData(data);
-    return data.reduce((max, value) => Math.max(max, Math.abs(value)), 0);
-  });
-  async function audible() {
-    const end = Date.now() + 1500;
+  await page.tap('#btn-settings');
+  const peak = () => page.evaluate(() => audioTest.peak());
+  async function audible(ms = 1500) {
+    const end = Date.now() + ms;
     while (Date.now() < end) {
       if (await peak() > 0.002) return true;
       await sleep(35);
     }
     return false;
   }
-  const timerCount = () => page.evaluate(() => audioTest.timers.size);
-  check(await audible() && await timerCount() === 1, 'a real Web Audio signal starts after clicking, even with SE muted');
+  const bgmCount = () => page.evaluate(() => audioTest.playing(2));
+  const liftCount = () => page.evaluate(() => audioTest.playing(1));
+  check(await audible(8000) && await bgmCount() === 1, 'the first tap on a phone starts the recorded BGM, even with SE muted');
+
+  const seam = await page.evaluate(() => audioTest.seam());
+  console.log(`     decoded ${seam.seconds.toFixed(3)}s at ${seam.sampleRate} Hz: seam step ${seam.jump.toExponential(2)} ` +
+    `(typical ${seam.typical.toExponential(2)}, p99 ${seam.p99.toExponential(2)}), wrap vs continuation ${seam.errDb.toFixed(1)} dB`);
+  check(seam.jump <= seam.p99 && seam.errDb < -20, 'the decoded loop points join without a step');
+  await page.evaluate(() => { audioTest.seekNearEnd = 2; KSound.setBgm(false); KSound.setBgm(true); audioTest.seekNearEnd = 0; });
+  const wrap = await page.evaluate(async () => {
+    const src = audioTest.main();
+    const wrapAt = src.when + (src.node.loopEnd - src.offset);
+    const rec = await audioTest.record(4);
+    return { ...audioTest.wrapReport(rec.x, rec.sampleRate, Math.round((wrapAt - rec.t0) * rec.sampleRate)), playing: audioTest.playing(2) };
+  });
+  console.log(`     loop wrap in the real output: sharpest change ${wrap.near.toFixed(4)} (elsewhere ${wrap.far.toFixed(4)}), ` +
+    `quietest 20 ms ${(100 * wrap.minRatio).toFixed(0)}% of median, level ${wrap.rmsDb.toFixed(1)} dBFS`);
+  check(wrap.playing === 1 && wrap.near <= wrap.far && wrap.minRatio > 0.3, 'playback crosses the loop point with no click or gap');
+
   await page.click('#t-bgm');
   await sleep(230);
-  check(await peak() < 0.0001 && await timerCount() === 0, 'BGM mute silences already sounding and queued notes');
+  check(await peak() < 0.0001 && await bgmCount() === 0, 'BGM mute silences the track right away');
   await page.click('#t-sfx');
   await page.evaluate(() => KSound.play('rainbow'));
-  check(await audible() && await timerCount() === 0, 'special effects remain audible with BGM muted');
+  check(await audible() && await bgmCount() === 0, 'special effects remain audible with BGM muted');
   await page.click('#t-sfx');
   await sleep(230);
   check(await peak() < 0.0001, 'SE mute cancels a multi-note cue');
@@ -393,11 +485,30 @@ const boardConsistent = (page) => page.evaluate(() => {
   await page.click('.node[data-level="24"]');
   await page.click('#m-start');
   check(await page.$eval('#area-label', el => el.textContent.includes('あけぼのの丘')), 'a v1 save still unlocks the dawn area at stage 25');
+  const entered = await page.evaluate(() => ({
+    offset: audioTest.main().offset, expected: KBgm.track.loopStart + KBgm.entry('dawn', 0) - 0.3
+  }));
+  check(Math.abs(entered.offset - entered.expected) < 0.01, 'stage 25 enters the piece at the dawn section');
   await page.click('#btn-pause');
   await page.click('#m-resume');
   await page.click('#btn-pause');
   await page.click('#m-restart');
-  check(await audible() && await timerCount() === 1, 'pause, resume and retry keep just one BGM scheduler');
+  await sleep(900);
+  check(await audible() && await bgmCount() === 1, 'pause, resume and retry keep just one BGM track');
+
+  await page.evaluate(() => KSound.setLift(true));
+  await page.waitForFunction(() => audioTest.playing(1) === 1, { timeout: 10000 });
+  const aligned = await page.evaluate(() => {
+    const main = audioTest.main(), lift = audioTest.sources.filter((s) => s.channels === 1).at(-1);
+    const loop = KBgm.track.loopLength, start = KBgm.track.loopStart;
+    const expected = start + ((main.offset - start + lift.when - main.when) % loop);
+    return Math.abs(lift.offset - expected);
+  });
+  check(aligned < 0.002 && await bgmCount() === 1, 'the xylophone lift layer joins in step with the track');
+  await page.click('#btn-pause');
+  await page.click('#m-restart');
+  await sleep(900);
+  check(await bgmCount() === 1 && await liftCount() <= 1, 'retrying never doubles the track or the lift layer');
 
   const visibility = (hidden) => page.evaluate((hidden) => {
     Object.defineProperty(document, 'hidden', { value: hidden, configurable: true });
@@ -405,12 +516,12 @@ const boardConsistent = (page) => page.evaluate(() => {
   }, hidden);
   await visibility(true);
   await page.waitForFunction(() => audioTest.ctx?.state === 'suspended');
-  check(await timerCount() === 0, 'a hidden page suspends Web Audio and removes the BGM timer');
+  check(await bgmCount() === 0 && await liftCount() === 0, 'a hidden page suspends Web Audio and stops the BGM');
   await sleep(450);
   await visibility(false);
-  await page.waitForFunction(() => audioTest.ctx?.state === 'running' && audioTest.timers.size === 1);
-  await sleep(75);
-  check(await audible() && await timerCount() === 1, 'returning to the page restores a single audible track');
+  await page.waitForFunction(() => audioTest.ctx?.state === 'running' && audioTest.playing(2) === 1);
+  await sleep(400);
+  check(await audible() && await bgmCount() === 1, 'returning to the page restores a single audible track');
   await page.click('#btn-pause');
   await page.click('#m-set');
   await page.click('#t-bgm');
@@ -418,7 +529,7 @@ const boardConsistent = (page) => page.evaluate(() => {
   await visibility(false);
   await page.waitForFunction(() => audioTest.ctx?.state === 'running');
   await sleep(230);
-  check(await peak() < 0.0001 && await timerCount() === 0, 'returning to the page respects the BGM mute setting');
+  check(await peak() < 0.0001 && await bgmCount() === 0, 'returning to the page respects the BGM mute setting');
   await page.reload();
   await page.click('#btn-settings');
   check(await page.$eval('#t-bgm', el => el.getAttribute('aria-pressed') === 'false') &&
@@ -426,6 +537,36 @@ const boardConsistent = (page) => page.evaluate(() => {
   await context.close();
 }
 
+/* ---------- 音源が取得できないとき ---------- */
+{
+  const context = await browser.createBrowserContext();
+  const page = await context.newPage();
+  const problems = [];
+  page.on('pageerror', (e) => problems.push(e.message));
+  page.on('console', (m) => { if (m.type() === 'error' && !/Failed to load resource|ERR_FAILED/.test(m.text())) problems.push(m.text()); });
+  await page.setViewport({ width: 390, height: 844, deviceScaleFactor: 2, isMobile: true, hasTouch: true });
+  await page.setRequestInterception(true);
+  page.on('request', (req) => (req.url().endsWith('.mp3') ? req.abort() : req.continue()));
+  await page.evaluateOnNewDocument(installAudioProbe);
+  await page.goto(BASE, { waitUntil: 'load' });
+  await page.tap('#btn-play');
+  await sleep(300);
+  await page.tap('.node[data-level="0"]');
+  await sleep(300);
+  await page.tap('#m-start');
+  await sleep(1300);
+  const m0 = await moves(page);
+  const mv = await findMove(page);
+  await swipe(page, mv[0], mv[1], true);
+  await sleep(300);
+  await idle(page);
+  check((await moves(page)) === m0 - 1 && await boardConsistent(page), 'the game stays playable when the music cannot be fetched');
+  await page.evaluate(() => KSound.play('match'));
+  await sleep(60);
+  check(await page.evaluate(() => audioTest.peak() > 0.002 && audioTest.playing(2) === 0), 'effects still sound without the music file');
+  check(problems.length === 0, `a missing music file only logs a warning${problems.length ? ': ' + problems.join(' / ') : ''}`);
+  await context.close();
+}
 /* ---------- スマホ横 ---------- */
 {
   const page = await browser.newPage();

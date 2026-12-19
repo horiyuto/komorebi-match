@@ -29,29 +29,32 @@
 5つのエリア・全27ステージ。ステージ24をクリアすると「あけぼのの丘」に進めます。進捗（星・ハイスコア）と効果音/BGMの設定はブラウザの localStorage に保存されます。
 
 - **連鎖ベスト**: クリアした回の最長連鎖をステージごとに保存します。クリア後のボーナス連鎖は入りません。
-- **森の音楽**: はじめの操作で音が鳴ります。5エリアそれぞれに16小節の曲があり、同じエリアでもステージによって曲の入り方が変わります。手数を半分使うと、木琴の伴奏が加わります。効果音とBGMは「せってい」で別々に切り替えられます。
+- **森の音楽**: はじめの操作で音が鳴ります。BGMはアコースティックギターと木琴のオリジナル曲「こもれびの小径」（ニ長調・84BPM・約2分12秒で継ぎ目なくループ）。ギターの問いかけに木琴が主題で返し、イントロ→A→A'→B（ストローク＋シェイカー）→C（静かな間奏）→A''（いちばん盛り上がる）→コーダと展開します。エリアごと・ステージ2つごとに曲の入る場所と音色が変わり、タイトルとマップでは遠くで鳴っているような音色で流れ続けます。手数を半分使うと、木琴の伴奏が加わります。効果音はBGMの調に合わせて鳴り、効果音とBGMは「せってい」で別々に切り替えられます。音源が取得できなくても、効果音だけでそのまま遊べます。
 
 ## 開発
 
-外部ライブラリ・外部アセットなしの静的サイトです（HTML/CSS/JavaScript、絵はSVG、音はWeb Audioで合成）。
+外部ライブラリ・外部アセットなしの静的サイトです（HTML/CSS/JavaScript、絵はSVG、効果音はWeb Audioで合成）。BGMは `tools/bgm/` のスクリプトで楽譜から物理モデリング合成した自作音源です（ギターは弦ごとの導波管モデルと胴鳴り、木琴は音板のモード合成、残響も合成）。MP3の前後に曲の続きを1秒ずつ入れてあるので、エンコーダ遅延があっても `loopStart`〜`loopStart + loopLength` の区間は継ぎ目なくつながります。
 
 ```
 index.html
 css/style.css
 css/grove.svg  森の背景
+audio/         BGM「こもれびの小径」本体と、盛り上がり用の木琴の層
 js/engine.js   盤面ロジック（DOM非依存、Node.jsでテスト可能）
 js/levels.js   ステージデータ
 js/save.js     進捗保存
 js/art.js      SVGアート
-js/music.js    エリアごとの曲と編曲
-js/audio.js    効果音と楽器の合成・BGM再生
+js/bgm.js      BGMのループ位置と、場面ごとの入り方・音色
+js/audio.js    効果音の合成とBGMのループ再生
 js/game.js     画面と操作
+tools/bgm/     BGMの楽譜（score.py）と合成・書き出し（render.py）
 ```
 
 ```sh
 node --test                                            # ロジックのテスト
 node tools/simulate.js                                # ボットによる難易度シミュレーション
 npm install --no-save puppeteer && node tests/e2e.mjs # ブラウザテスト（/komorebi-match/ サブパスで配信）
+pip install numpy scipy numba soundfile lameenc pyloudnorm && python tools/bgm/render.py  # BGMの書き出し
 ```
 
 `main` への push で GitHub Actions がテスト後に GitHub Pages へデプロイします。
